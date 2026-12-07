@@ -10,7 +10,8 @@ jobs:
       - name: Install Pester and PSScriptAnalyzer
         shell: pwsh
         run: |
-          Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          Install-Module Pester -RequiredVersion 5.7.1 -Force -SkipPublisherCheck -Scope CurrentUser
+          Import-Module Pester -RequiredVersion 5.7.1
           Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
       - name: Lint (PSScriptAnalyzer)
         shell: pwsh
@@ -21,6 +22,7 @@ jobs:
       - name: Unit tests (Pester)
         shell: pwsh
         run: |
+          Import-Module Pester -RequiredVersion 5.7.1
           $config = New-PesterConfiguration
           $config.Run.Path = './tests'
           $config.Run.Exit = $true
