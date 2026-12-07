@@ -93,6 +93,7 @@ $results = foreach ($row in Import-Csv -Path $CsvPath) {
 }
 
 $logFile = Join-Path $LogDir ("onboard-{0:yyyyMMdd-HHmmss}.csv" -f (Get-Date))
-$results | Export-Csv -Path $logFile -NoTypeInformation
-$results | Format-Table Username, Name, Department, Status, Message -AutoSize
-Write-Host "Log written to $logFile" -ForegroundColor Cyan
+$results | Export-Csv -Path $logFile -NoTypeInformation   # skipped under -WhatIf, like every other change
+$results | Format-Table Username, Name, Department, Status, Message -AutoSize | Out-Host
+if (Test-Path $logFile) { Write-Host "Log written to $logFile" -ForegroundColor Cyan }
+$results   # returned as objects too, for automation and tests
