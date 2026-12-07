@@ -1,6 +1,31 @@
 # Active Directory Home Lab on Azure, with PowerShell Automation
 
+![tests](https://github.com/Avi0790/ad-home-lab/actions/workflows/test.yml/badge.svg)
+
 A small Windows domain built in Microsoft Azure to practice Level 1–2 IT support and systems administration: domain controller setup, DNS, Group Policy, file share permissions, and scripted user onboarding, offboarding, and password resets. It's managed from a Mac over Remote Desktop.
+
+The whole build is automated. `infra/lab.sh up`, run in Azure Cloud Shell, creates the VMs from a Bicep template, promotes the domain controller, builds the OUs, groups, shares and Group Policy, onboards the users, joins the workstation to the domain, and finishes with a PASS/FAIL check of every phase. The manual phases below explain what each step does and are the way to rebuild it by hand.
+
+**Tools:** Windows Server 2025 · Active Directory · DNS · Group Policy (including Preferences) · PowerShell · Azure (Bicep, Run Command) · Bash · Pester · PSScriptAnalyzer · GitHub Actions
+
+## Quick start (automated)
+
+1. In the Azure portal, open **Cloud Shell** (the `>_` icon at the top) and choose **Bash**.
+2. Run:
+   ```bash
+   git clone https://github.com/Avi0790/ad-home-lab && cd ad-home-lab
+   ./infra/lab.sh up
+   ```
+   It asks for your home IP address (Remote Desktop only accepts it) and three passwords, which are never shown or logged. It takes about 40 minutes.
+3. Connect from your Mac with **Windows App** to the IPs it prints, then do the hands-on tests in Phases 5–6.
+4. `./infra/lab.sh stop` when you're done for the day, `./infra/lab.sh destroy` when the project is finished.
+
+| Command | What it does |
+|---|---|
+| `./infra/lab.sh up` | Build everything and verify it |
+| `./infra/lab.sh status` | VM power state and IP addresses |
+| `./infra/lab.sh stop` / `start` | Deallocate (stops billing) / start again, DC first |
+| `./infra/lab.sh destroy` | Delete the resource group and everything in it |
 
 > Building on a Windows PC instead? See [docs/virtualbox-setup.md](docs/virtualbox-setup.md) for the local VirtualBox version.
 
@@ -75,6 +100,7 @@ In the Azure portal (portal.azure.com):
    Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
    .\03-Configure-DNS-DHCP.ps1 -Azure   # DNS forwarder to Azure DNS; skips DHCP
    .\04-Build-OUStructure.ps1           # OUs, department groups, department shares
+   .\05-Configure-GPOs.ps1 -AllowRdpWithoutNla   # all of Phase 5's Group Policy, scripted
    ```
 5. **Point the network at your DC.** In the portal, open `vnet-adlab` → **DNS servers** → Custom → `10.0.50.10` → Save. Then **Restart CLIENT01** from the portal so it picks up the new DNS.
 
@@ -117,7 +143,7 @@ Each run writes a CSV log to `logs\`.
 
 ## Phase 5: Group Policy (about 1 hour)
 
-Open **Group Policy Management** (`gpmc.msc`) on DC01.
+`05-Configure-GPOs.ps1` (run in Phase 2) creates and links everything below. The steps show where each setting lives in **Group Policy Management** (`gpmc.msc`), so you can check the script's work or build it by hand.
 
 **A. Password and lockout policy.** Edit **Default Domain Policy** → Computer Configuration → Policies → Windows Settings → Security Settings → Account Policies:
 - Password Policy: minimum length **12**, complexity **Enabled**, maximum age **90 days**
@@ -169,13 +195,28 @@ Confirm the account is disabled, sits in **Lab\Disabled Users**, has no group me
 
 | Script | Purpose |
 |---|---|
+| `infra/main.bicep` | Azure resources as code: VNet, NSG (RDP from one IP), DC01 with a static IP, CLIENT01, auto-shutdown |
+| `infra/lab.sh` | Builds the lab end to end with Azure Run Command; also `status`, `stop`, `start`, `destroy` |
 | `01-Set-DCNetwork.ps1` | Local labs only: static IP and rename (skip on Azure) |
 | `02-Install-ADForest.ps1` | Install AD DS + DNS and create the forest |
 | `03-Configure-DNS-DHCP.ps1` | DNS forwarders; `-Azure` skips DHCP, local mode installs and scopes it |
 | `04-Build-OUStructure.ps1` | OUs, department security groups, NTFS/SMB-permissioned shares |
+| `05-Configure-GPOs.ps1` | Password and lockout policy, RDP access (GPP local group), department S: drives (GPP drive maps), screen lock and logon banner; safe to re-run |
 | `New-LabUser.ps1` | Bulk onboarding from CSV with unique usernames, validation, logging, `-WhatIf` |
-| `Remove-LabUser.ps1` | Offboarding: strip groups, scramble password, disable, move, ticket stamp |
-| `Reset-LabUserPassword.ps1` | Unlock and reset with forced change at next logon |
+| `Remove-LabUser.ps1` | Offboarding: strip groups, scramble password, disable, move, ticket stamp; refuses admin accounts |
+| `Reset-LabUserPassword.ps1` | Unlock and reset with forced change at next logon, ticket noted on the account; refuses admin accounts |
+| `Test-LabBuild.ps1` | PASS/FAIL check of every phase (domain, DNS, OUs, shares, client join, users, GPO links, policy) |
+| `Get-LabReport.ps1` | Account audit as CSV and HTML: locked out, disabled-but-still-in-groups, never signed in, stale, admins |
+| `LabTools.psm1` | Shared helpers: username rules, admin-account protection, random passwords, GPO extension lists |
+
+## Testing
+
+Every push runs on GitHub Actions:
+
+- **30 Pester tests.** The help-desk scripts run against a stand-in Active Directory module, and the tests check exactly what each script asks AD to do: onboarding creates 7 of the 8 sample hires, numbers the duplicate `jlee2`, rejects the `Marketing` row and logs it; offboarding removes groups, disables, stamps the ticket and moves the account, and refuses `labadmin`; resets unlock only locked accounts and refuse admins and disabled accounts; `-WhatIf` changes nothing. The shared helpers (usernames, protected accounts, password generation, GPO extension merging, INI editing) have their own tests.
+- **PSScriptAnalyzer** on every script.
+- **Windows PowerShell 5.1 parse check**, since that is the version Windows Server runs by default.
+- **Bicep build** of the Azure template and **ShellCheck** on `lab.sh`.
 
 ## What I learned
 
