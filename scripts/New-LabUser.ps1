@@ -16,6 +16,9 @@
 .PARAMETER CsvPath
     Path to the new-hire CSV. See data\new-hires.csv for the format.
 
+.PARAMETER TemporaryPassword
+    Password every new account starts with. Prompted for if not given.
+
 .EXAMPLE
     .\New-LabUser.ps1 -CsvPath ..\data\new-hires.csv -WhatIf
     .\New-LabUser.ps1 -CsvPath ..\data\new-hires.csv
@@ -24,16 +27,20 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)][string]$CsvPath,
+    [securestring]$TemporaryPassword,
     [string]  $LogDir      = (Join-Path $PSScriptRoot '..\logs'),
     [string[]]$Departments = @('IT', 'HR', 'Finance', 'Operations')
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'LabTools.psm1') -Force
 $domain = Get-ADDomain
 $labOU  = "OU=Lab,$($domain.DistinguishedName)"
 
-$tempPassword = Read-Host 'Temporary password for the new accounts (users must change it at first logon)' -AsSecureString
+$tempPassword = Resolve-LabPassword -Password $TemporaryPassword -Prompt 'Temporary password for the new accounts (users must change it at first logon)'
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
+# Usernames handed out in this run, so -WhatIf previews duplicates correctly (jlee, then jlee2)
+$reserved = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 
 $results = foreach ($row in Import-Csv -Path $CsvPath) {
     $first = "$($row.FirstName)".Trim()
@@ -45,15 +52,12 @@ $results = foreach ($row in Import-Csv -Path $CsvPath) {
         if (-not $first -or -not $last) { throw 'FirstName and LastName are required.' }
         if ($dept -notin $Departments)   { throw "Unknown department '$dept'. Valid: $($Departments -join ', ')" }
 
-        # Username: first initial + last name, letters/digits only, max 20 chars with room for a suffix
-        $base = (($first.Substring(0, 1) + $last) -replace '[^a-zA-Z0-9]', '').ToLower()
-        if ($base.Length -gt 18) { $base = $base.Substring(0, 18) }
-        $sam = $base
-        $n = 1
-        while (Get-ADUser -Filter "SamAccountName -eq '$sam'") { $n++; $sam = "$base$n" }
+        $sam = Get-LabUsername -FirstName $first -LastName $last -Reserved $reserved `
+            -Exists { param($name) [bool](Get-ADUser -Filter "SamAccountName -eq '$name'") }
 
         $displayName = "$first $last"
-        $cn = if ($n -gt 1) { "$displayName $n" } else { $displayName }   # CN must be unique within the OU
+        $suffix = $sam -replace '^\D+', ''
+        $cn = if ($suffix) { "$displayName $suffix" } else { $displayName }   # CN must be unique within the OU
 
         $params = @{
             Name                  = $cn

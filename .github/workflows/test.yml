@@ -1,0 +1,48 @@
+name: Test scripts
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  powershell:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Pester and PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          Install-Module Pester -MinimumVersion 5.5.0 -Force -SkipPublisherCheck -Scope CurrentUser
+          Install-Module PSScriptAnalyzer -Force -Scope CurrentUser
+      - name: Lint (PSScriptAnalyzer)
+        shell: pwsh
+        run: |
+          $issues = Invoke-ScriptAnalyzer -Path scripts -Recurse -Settings ./PSScriptAnalyzerSettings.psd1
+          $issues | Format-Table RuleName, Severity, ScriptName, Line, Message -AutoSize -Wrap
+          if ($issues) { throw "$($issues.Count) PSScriptAnalyzer finding(s)" }
+      - name: Unit tests (Pester)
+        shell: pwsh
+        run: |
+          $config = New-PesterConfiguration
+          $config.Run.Path = './tests'
+          $config.Run.Exit = $true
+          $config.Output.Verbosity = 'Detailed'
+          $config.TestResult.Enabled = $true
+          Invoke-Pester -Configuration $config
+      - name: Scripts also parse in Windows PowerShell 5.1 (the default on Windows Server)
+        shell: powershell
+        run: |
+          $bad = 0
+          Get-ChildItem scripts -Include *.ps1, *.psm1 -Recurse | ForEach-Object {
+            $errors = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($_.FullName, [ref]$null, [ref]$errors) | Out-Null
+            if ($errors) { $bad++; $errors | ForEach-Object { Write-Host "$($_.Extent.File):$($_.Extent.StartLineNumber) $($_.Message)" } }
+          }
+          if ($bad) { throw "$bad file(s) don't parse in Windows PowerShell 5.1" }
+          "All scripts parse in PowerShell $($PSVersionTable.PSVersion)"
+  azure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the Bicep template
+        run: az bicep build --file infra/main.bicep --stdout > /dev/null && echo "main.bicep compiles"
+      - name: ShellCheck lab.sh
+        run: shellcheck -S warning infra/lab.sh

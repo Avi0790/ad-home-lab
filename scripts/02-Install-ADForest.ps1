@@ -14,15 +14,17 @@
 [CmdletBinding()]
 param(
     [string]$DomainName  = 'lab.khadka.local',
-    [string]$NetbiosName = 'KHADKALAB'
+    [string]$NetbiosName = 'KHADKALAB',
+    [securestring]$DsrmPassword
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'LabTools.psm1') -Force
 
 Write-Host 'Installing AD DS role and management tools...' -ForegroundColor Cyan
 Install-WindowsFeature -Name AD-Domain-Services -IncludeManagementTools | Out-Null
 
-$dsrm = Read-Host 'Enter a DSRM (restore mode) password' -AsSecureString
+$dsrm = Resolve-LabPassword -Password $DsrmPassword -Prompt 'Enter a DSRM (restore mode) password'
 
 Write-Host "Creating forest '$DomainName' (NetBIOS: $NetbiosName). The server will restart..." -ForegroundColor Cyan
 Install-ADDSForest `

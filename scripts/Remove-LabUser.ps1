@@ -10,6 +10,7 @@
       4. Disables the account and stamps the description with the date, who did it, and the ticket number.
       5. Moves the account to Lab\Disabled Users.
     Accounts are disabled, not deleted, so they can be reviewed or restored later.
+    Admin accounts and accounts outside the Lab OU are refused, so a typo can't lock out an administrator.
     Writes a CSV log including the removed groups. Supports -WhatIf.
 
 .PARAMETER Username
@@ -31,21 +32,17 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'LabTools.psm1') -Force
 $domain     = Get-ADDomain
 $disabledOU = "OU=Disabled Users,OU=Lab,$($domain.DistinguishedName)"
 New-Item -ItemType Directory -Path $LogDir -Force | Out-Null
 
-function New-RandomPassword {
-    $bytes = New-Object byte[] 24
-    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-    # Base64 of 24 random bytes + a fixed suffix guarantees upper, lower, digit, and symbol
-    ConvertTo-SecureString -String ([Convert]::ToBase64String($bytes) + 'aA1!') -AsPlainText -Force
-}
-
 $results = foreach ($sam in $Username) {
     $groupNames = ''
     try {
-        $user   = Get-ADUser -Identity $sam -Properties MemberOf
+        $user   = Get-ADUser -Identity $sam -Properties MemberOf, AdminCount
+        $blocked = Test-LabProtectedAccount -User $user
+        if ($blocked) { throw "Refusing to offboard: $blocked" }
         $groups = @($user.MemberOf | ForEach-Object { (Get-ADGroup -Identity $_).Name })
         $groupNames = $groups -join '; '
 
@@ -53,7 +50,7 @@ $results = foreach ($sam in $Username) {
             foreach ($g in $user.MemberOf) {
                 Remove-ADGroupMember -Identity $g -Members $user.ObjectGUID -Confirm:$false
             }
-            Set-ADAccountPassword -Identity $user.ObjectGUID -Reset -NewPassword (New-RandomPassword)
+            Set-ADAccountPassword -Identity $user.ObjectGUID -Reset -NewPassword (Get-LabRandomPassword)
             Disable-ADAccount -Identity $user.ObjectGUID
             Set-ADUser -Identity $user.ObjectGUID -Description ("Disabled {0:yyyy-MM-dd} by {1} - {2}" -f (Get-Date), $env:USERNAME, $Ticket)
             Move-ADObject -Identity $user.ObjectGUID -TargetPath $disabledOU

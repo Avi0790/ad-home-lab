@@ -6,14 +6,14 @@
     Builds this layout (safe to run more than once):
 
         Lab
-        ├── Users
-        │   ├── IT
-        │   ├── HR
-        │   ├── Finance
-        │   └── Operations
-        ├── Computers        <- new domain-joined PCs land here (via redircmp)
-        ├── Groups           <- GG_IT, GG_HR, GG_Finance, GG_Operations
-        └── Disabled Users   <- offboarded accounts are moved here
+        |-- Users
+        |   |-- IT
+        |   |-- HR
+        |   |-- Finance
+        |   `-- Operations
+        |-- Computers        <- new domain-joined PCs land here (via redircmp)
+        |-- Groups           <- GG_IT, GG_HR, GG_Finance, GG_Operations
+        `-- Disabled Users   <- offboarded accounts are moved here
 
     It also creates C:\Shares\<Dept> folders shared as \\DC01\<Dept>, where only that
     department's group (plus admins) can read and write. These shares are what the
@@ -34,7 +34,7 @@ $domain   = Get-ADDomain
 $domainDN = $domain.DistinguishedName
 $netbios  = $domain.NetBIOSName
 
-function New-OUIfMissing {
+function Add-LabOU {
     param([string]$Name, [string]$Path)
     $dn = "OU=$Name,$Path"
     if (-not (Get-ADOrganizationalUnit -Filter "DistinguishedName -eq '$dn'" -ErrorAction SilentlyContinue)) {
@@ -47,12 +47,12 @@ function New-OUIfMissing {
 }
 
 Write-Host 'Creating OUs...' -ForegroundColor Cyan
-$labOU = New-OUIfMissing -Name 'Lab' -Path $domainDN
-$usersOU = New-OUIfMissing -Name 'Users' -Path $labOU
-$computersOU = New-OUIfMissing -Name 'Computers' -Path $labOU
-$groupsOU = New-OUIfMissing -Name 'Groups' -Path $labOU
-New-OUIfMissing -Name 'Disabled Users' -Path $labOU | Out-Null
-foreach ($d in $Departments) { New-OUIfMissing -Name $d -Path $usersOU | Out-Null }
+$labOU = Add-LabOU -Name 'Lab' -Path $domainDN
+$usersOU = Add-LabOU -Name 'Users' -Path $labOU
+$computersOU = Add-LabOU -Name 'Computers' -Path $labOU
+$groupsOU = Add-LabOU -Name 'Groups' -Path $labOU
+Add-LabOU -Name 'Disabled Users' -Path $labOU | Out-Null
+foreach ($d in $Departments) { Add-LabOU -Name $d -Path $usersOU | Out-Null }
 
 # Newly joined computers go to Lab\Computers instead of the default CN=Computers container,
 # so GPOs linked to that OU apply to them automatically.
